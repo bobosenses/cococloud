@@ -1,8 +1,5 @@
 name: CocoCloud native builds
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/build.yml']
   workflow_dispatch:
     inputs:
       platform:
@@ -15,7 +12,6 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -52,16 +48,14 @@ jobs:
   release:
     needs: build
     if: >-
-      always() && !cancelled() && github.ref == 'refs/heads/main' &&
-      ((github.event_name == 'push' && github.event.before == '4448d691b0fd8f6dd95d351dd58de81d3a1c7b7d') ||
-      (inputs.platform == 'all' && needs.build.result == 'success'))
+      github.ref == 'refs/heads/main' && inputs.platform == 'all' && needs.build.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:
       actions: read
       contents: write
     env:
-      SOURCE: ${{ github.event_name == 'push' && '6bb1231dd25d005448be752b9dadee44db48ea7a' || github.sha }}
+      SOURCE: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,8 +63,6 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          github-token: ${{ github.token }}
-          run-id: ${{ github.event_name == 'push' && '51485393475' || github.run_id }}
           pattern: CocoCloud-*
           merge-multiple: true
           path: packages
@@ -102,8 +94,10 @@ jobs:
           set -euo pipefail
           mapfile -t files < <(awk '{print $2}' SHA256SUMS.txt)
           args=(--target "$SOURCE")
-          if [[ $GITHUB_EVENT_NAME == push ]]; then args=(--verify-tag); fi
-          exec 2> >(tee >(while IFS= read -r line; do printf '::error::%s\n' "$line"; done) >&2)
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists. Keeping published assets unchanged."
+            exit 0
+          fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${args[@]}" \
             --title "CocoCloud $TAG" --notes "Windows x64 请完整解压后运行 pan_app.exe。macOS 未公证。iOS 是未签名的 Runner.app 验证包，不能直接安装。SHA256SUMS.txt 提供文件校验值。" \
             "${files[@]}" SHA256SUMS.txt

@@ -4,7 +4,9 @@ Flutter 网盘客户端，支持登录、目录浏览、文件下载和系统分
 
 ## 手动构建
 
-在 GitHub Actions 中选择 **CocoCloud native builds → Run workflow**。可选 Windows、macOS、iOS 或全部三端。工作流仅手动触发，产物保留一天，不自动发布。iOS 产物是未签名的 Runner.app 压缩包，无法直接安装。macOS 产物未公证。
+前往 [GitHub Releases](https://github.com/bobosenses/cococloud/releases/latest) 下载客户端和 SHA256SUMS.txt。Windows 请完整解压后运行 pan_app.exe。iOS 为未签名的 Runner.app 验证包，无法直接安装。macOS 未公证。
+
+在 GitHub Actions 中选择 **CocoCloud native builds → Run workflow**。选择单个平台只生成保留一天的临时产物。在 main 选择 all 会在三端成功后公开发布，使用 pubspec.yaml 中的版本号（例如 v1.0.0），发布新版本前请递增版本号。已发布版本不会覆盖。
 
 Android 发行包在本地构建。请自行配置签名，不要提交签名文件、密码或本机 SDK 路径。
 
@@ -20,5 +22,5 @@ Android 发行包在本地构建。请自行配置签名，不要提交签名文
 | `python3 tool/build_release.py macos` | macOS、Xcode、CocoaPods，生成 `build/PanApp-macos.zip`。对外分发还需签名和公证 |
 | `py -3 tool/build_release.py windows` | Windows x64、Visual Studio 2022 桌面 C++ 工作负载，生成含 DLL 和资源的 `build/PanApp-windows-x64.zip` |
 
-Android 已在 Linux 构建并验签。Apple 和 Windows 工程仅做了静态核对，尚未在原生环境验证。保留现有 `com.example` 应用标识，正式发布前需确认标识及升级兼容性。
+Android 已在 Linux 构建并验签。Windows、macOS 和 iOS 已通过原生构建，尚未完成实机运行验证。保留现有 `com.example` 应用标识，正式发布前需确认标识及升级兼容性。
 
