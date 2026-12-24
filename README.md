@@ -2,7 +2,9 @@
 
 CocoCloud 是适用于 Windows、macOS、Android 和 iOS 的 Flutter 网盘客户端。登录页可以修改服务地址。本仓库只包含客户端。
 
-## 1.1.0 界面预览
+## 1.1.1 界面预览
+
+单文件上限为 2 GiB。超过 16 MiB 的文件通过分片接口上传，需使用支持 `/api/files/upload/start`、`part`、`finish`、`cancel` 的新版服务端。中断后请重新选择文件。
 
 ![CocoCloud 桌面文件管理界面，使用示例数据](docs/desktop-preview.png)
 

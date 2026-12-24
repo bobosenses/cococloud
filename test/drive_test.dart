@@ -122,6 +122,40 @@ void main() {
     await t.pumpAndSettle();
     expect(requests.any((r) => r.url.path == '/api/trash/restore'), isTrue);
   });
+  test('large upload sends exact ranges and commits only after the final byte',
+      () async {
+    await setupDrive();
+    const part = 16 * 1024 * 1024;
+    final offsets = <int>[];
+    final client = ApiClient(
+        baseUrl: host,
+        tokenStorage: storage,
+        httpClient: MockClient((req) async {
+          final action = req.url.pathSegments.last;
+          if (action == 'start') {
+            return http.Response(
+                jsonEncode({'id': 'unit', 'partSize': part}), 200);
+          }
+          expect(req.headers['x-upload-id'], 'unit');
+          if (action == 'part') {
+            final start = int.parse(req.headers['x-upload-offset']!);
+            offsets.add(start);
+            expect(req.bodyBytes.length, start == 0 ? part : 3);
+            if (start == part) expect(req.bodyBytes.last, 123);
+            return http.Response(
+                jsonEncode({'offset': start + req.bodyBytes.length}), 200);
+          }
+          expect(action, 'finish');
+          expect(offsets, [0, part]);
+          return http.Response(jsonEncode({'size': part + 3}), 201);
+        }));
+    final bytes = Uint8List(part + 3)..last = 123;
+    double fraction = 0;
+    await client.upload(
+        '', XFile.fromData(bytes, path: 'test.dmg'), (p) => fraction = p);
+    expect(fraction, 1);
+    expect(offsets, [0, part]);
+  });
   test('multipart upload with Chinese folder and file name', () async {
     await setupDrive();
     double fraction = 0;

@@ -79,9 +79,9 @@ jobs:
           [[ $version =~ ^([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+$ ]]
           tag=v${BASH_REMATCH[1]}
           files=(CocoCloud-windows-x64.zip CocoCloud-macos.zip CocoCloud-ios-unsigned.zip)
-          if [[ $version == 1.1.0+2 ]]; then
-            curl -fsSL --retry 3 --max-time 90 https://pan.yexiaochong.cn/static/downloads/pan-app-1.1.0.apk -o CocoCloud-android.apk
-            echo 'd692abd35ba6986c3792ad26c44c608760e4e7a7cf1f877cb90038f1ed8d36df  CocoCloud-android.apk' | sha256sum -c -
+          if [[ $version == 1.1.1+3 ]]; then
+            curl -fsSL --retry 3 --max-time 90 https://pan.yexiaochong.cn/static/downloads/pan-app-1.1.1.apk -o CocoCloud-android.apk
+            echo '297613499050a86bcd11edb0c4e72abb8de42642b426f8914aeabaa183754ca7  CocoCloud-android.apk' | sha256sum -c -
             files+=(CocoCloud-android.apk)
           fi
           sha256sum "${files[@]}" > SHA256SUMS.txt

@@ -7,6 +7,18 @@ import 'package:http/http.dart' as http;
 import '../models/file_item.dart';
 import 'token_storage.dart';
 
+class _FilePart extends http.BaseRequest {
+  _FilePart(Uri uri, this.bytes, int length) : super('POST', uri) {
+    contentLength = length;
+  }
+  final Stream<List<int>> bytes;
+  @override
+  http.ByteStream finalize() {
+    super.finalize();
+    return http.ByteStream(bytes);
+  }
+}
+
 /// 登录失败时抛出的异常，携带服务端返回的提示文案。
 class ApiException implements Exception {
   ApiException(this.message, {this.statusCode});
@@ -184,6 +196,49 @@ class ApiClient {
   Future<void> upload(
       String prefix, XFile file, void Function(double) progress) async {
     final size = await file.length();
+    if (size > 2147483648) throw ApiException('单文件不能超过 2 GiB', statusCode: 413);
+    if (size > 16 * 1024 * 1024) {
+      final session = await drive('files/upload/start',
+          {'prefix': prefix, 'name': file.name, 'size': size});
+      final id = session['id'] as String;
+      final partSize = session['partSize'] as int;
+      if (partSize <= 0 || partSize > 16 * 1024 * 1024) {
+        throw ApiException('分片参数无效');
+      }
+      http.Request command(String action) =>
+          http.Request('POST', _uri('/api/files/upload/$action'))
+            ..headers['X-Upload-Id'] = id;
+      try {
+        for (int start = 0; start < size; start += partSize) {
+          final end = (start + partSize).clamp(0, size);
+          var sent = start;
+          final part = _FilePart(
+              _uri('/api/files/upload/part'),
+              file.openRead(start, end).map((bytes) {
+                sent += bytes.length;
+                progress(sent / size * .99);
+                return bytes;
+              }),
+              end - start);
+          part.headers.addAll({
+            'X-Upload-Id': id,
+            'X-Upload-Offset': '$start',
+            'Content-Type': 'application/octet-stream'
+          });
+          final ack = jsonDecode(utf8.decode(await _send(part)));
+          if (ack['offset'] != end) throw ApiException('分片长度校验失败');
+        }
+        final done = jsonDecode(utf8.decode(await _send(command('finish'))));
+        if (done['size'] != size) throw ApiException('文件长度不一致');
+        progress(1);
+      } catch (_) {
+        try {
+          await _send(command('cancel')).timeout(const Duration(seconds: 5));
+        } catch (_) {}
+        rethrow;
+      }
+      return;
+    }
     var sent = 0;
     final request = http.MultipartRequest('POST', _uri('/api/files/upload'));
     request.fields.addAll(
