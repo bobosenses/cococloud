@@ -1,0 +1,16 @@
+// Application-level settings for the Runner target.
+//
+// These settings are currently unused by the template, but are here for
+// future customizations.
+
+// The Application's PRODUCT_NAME.
+PRODUCT_NAME = PanApp
+
+// The Application's bundle identifier.
+PRODUCT_BUNDLE_IDENTIFIER = com.example.panApp
+
+// The Application's marketing version.
+MARKETING_VERSION = 1.0.0
+
+// The Application's build number.
+CURRENT_PROJECT_VERSION = 1

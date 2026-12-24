@@ -1,0 +1,197 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import '../models/file_item.dart';
+import 'token_storage.dart';
+
+/// 登录失败时抛出的异常，携带服务端返回的提示文案。
+class ApiException implements Exception {
+  ApiException(this.message, {this.statusCode});
+
+  final String message;
+  final int? statusCode;
+
+  bool get isUnauthorized => statusCode == 401;
+
+  @override
+  String toString() => message;
+}
+
+/// pan-app 服务端 API 客户端（一期接口约定，见 README）：
+///
+/// - `POST /api/auth/login`      {username, password} -> {token, user}
+/// - `GET  /api/files?prefix=`   -> {prefix, entries, files, objects}
+/// - `GET  /api/files/download?key=`（流式下载见 [DownloadService]，不在此转发）
+///
+/// 鉴权：请求头 `Authorization: Bearer <token>`。
+/// 服务端返回体固定为 `{error, message}`（错误）/`{token, user}`（登录），
+/// 本类据此透传 `message` 给 UI；响应结构异常时给出明确中文提示。
+class ApiClient {
+  ApiClient({
+    required this.baseUrl,
+    required this.tokenStorage,
+    http.Client? httpClient,
+  }) : _http = httpClient ?? http.Client();
+
+  /// 当前生效的服务器地址（无尾斜杠），由 [TokenStorage.resolveBaseUrl] 得出。
+  final String baseUrl;
+
+  final TokenStorage tokenStorage;
+  final http.Client _http;
+
+  // ---------------------------------------------------------------- 登录
+
+  /// 登录并返回 token。请求体为 `application/json`
+  /// `{"username": "...", "password": "..."}`。
+  Future<String> login({
+    required String username,
+    required String password,
+  }) async {
+    final uri = _uri('/api/auth/login');
+    final http.Response response;
+    try {
+      response = await _http
+          .post(
+            uri,
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'username': username,
+              'password': password,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+    } on http.ClientException catch (e) {
+      throw _networkError(e);
+    } catch (e) {
+      throw ApiException('无法连接服务器（$baseUrl），请检查服务器地址与网络。\n$e');
+    }
+
+    final decoded = _decodeJson(response.body, response.statusCode);
+    if (response.statusCode == 401) {
+      throw ApiException(
+        _serverMessage(decoded, fallback: '用户名或密码错误。'),
+        statusCode: 401,
+      );
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw ApiException(
+        _serverMessage(
+          decoded,
+          fallback: '登录失败（HTTP ${response.statusCode}）。',
+        ),
+        statusCode: response.statusCode,
+      );
+    }
+
+    final token = _firstString(decoded, const ['token', 'access_token']);
+    if (token == null || token.isEmpty) {
+      throw ApiException('登录响应缺少 token，请确认服务端版本。');
+    }
+    return token;
+  }
+
+  // ---------------------------------------------------------------- 列表
+
+  /// 列出 [prefix] 目录下的文件夹与文件（服务端 `entries`，文件夹在前、文件在后）。
+  Future<List<FileItem>> listFiles({String prefix = ''}) async {
+    final token = await tokenStorage.readToken();
+    if (token == null || token.isEmpty) {
+      throw ApiException('登录已失效，请重新登录。', statusCode: 401);
+    }
+
+    final query = <String, String>{};
+    if (prefix.isNotEmpty) query['prefix'] = prefix;
+    final uri = _uri('/api/files', query);
+
+    final http.Response response;
+    try {
+      response = await _http
+          .get(uri, headers: _authHeaders(token))
+          .timeout(const Duration(seconds: 30));
+    } on http.ClientException catch (e) {
+      throw _networkError(e);
+    } catch (e) {
+      throw ApiException('无法连接服务器（$baseUrl），请检查服务器地址与网络。\n$e');
+    }
+
+    if (response.statusCode == 401) {
+      throw ApiException('登录已失效，请重新登录。', statusCode: 401);
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw ApiException(
+        _serverMessage(
+          _tryDecode(response.body),
+          fallback: '文件列表加载失败（HTTP ${response.statusCode}）。',
+        ),
+        statusCode: response.statusCode,
+      );
+    }
+
+    final decoded = _decodeJson(response.body, response.statusCode);
+    // 服务端形态是 {entries: [...]}；兼容裸数组与其他包裹键名见 FileItem.listFromJson。
+    return FileItem.listFromJson(decoded);
+  }
+
+  // ---------------------------------------------------------------- 工具
+
+  /// 拼出带查询参数的完整 URI。查询参数用 `Uri.replace` 编码，
+  /// key 中的 `/`、中文、空格都能正确转义。
+  Uri _uri(String path, [Map<String, String>? query]) {
+    final base = Uri.parse(baseUrl);
+    final merged = Uri(
+      scheme: base.scheme,
+      host: base.host,
+      port: base.hasPort ? base.port : null,
+      path: '${base.path.replaceAll(RegExp(r'/+$'), '')}$path',
+    );
+    return query == null || query.isEmpty
+        ? merged
+        : merged.replace(queryParameters: query);
+  }
+
+  Map<String, String> _authHeaders(String token) => {
+        'Authorization': 'Bearer $token',
+        'Accept': 'application/json',
+      };
+
+  ApiException _networkError(http.ClientException e) =>
+      ApiException('网络请求失败（${e.uri ?? baseUrl}）：${e.message}');
+
+  dynamic _tryDecode(String body) {
+    try {
+      return jsonDecode(body);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 严格解析：非法 JSON 直接报错并附带 HTTP 状态码，便于定位版本不匹配。
+  dynamic _decodeJson(String body, int statusCode) {
+    if (body.trim().isEmpty) return null;
+    try {
+      return jsonDecode(body);
+    } catch (_) {
+      throw ApiException(
+        '服务器返回了非 JSON 内容（HTTP $statusCode），请确认地址指向 pan-app 服务端。',
+        statusCode: statusCode,
+      );
+    }
+  }
+
+  String _serverMessage(dynamic decoded, {required String fallback}) {
+    final message = _firstString(decoded, const ['message', 'error', 'detail']);
+    return (message == null || message.isEmpty) ? fallback : message;
+  }
+
+  String? _firstString(dynamic decoded, List<String> candidates) {
+    if (decoded is! Map) return null;
+    for (final key in candidates) {
+      final value = decoded[key];
+      if (value != null && value.toString().isNotEmpty) {
+        return value.toString();
+      }
+    }
+    return null;
+  }
+}

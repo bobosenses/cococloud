@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Theme declared in AndroidManifest.xml that app(s) start with when app process
+         launched, this theme is important so we don't have flash of black background
+         when app starts. -->
+    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">@drawable/launch_background</item>
+    </style>
+    <!-- Theme used for the activity being launched, <meta-data> "io.flutter.embedding.android.NormalTheme"
+         below defines this style. -->
+    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">?android:colorBackground</item>
+    </style>
+</resources>

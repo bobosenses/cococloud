@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 联网：一期登录/列表/下载全部走 HTTPS（或局域网 HTTP，见 usesCleartextTraffic）。
+         INTERNET 权限在 debug/profile 模式下由 Flutter 模板自动合并进来，
+         release 构建必须显式声明，否则 Flutter_release 构建将无法联网。 -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+
+    <!-- 存储权限说明（一期）：
+         下载目录使用应用专属外部目录（getExternalStorageDirectory，如
+         Android/data/<包名>/files/pan_app），该目录在 Android 10+ 分区存储
+         （Scoped Storage）下无需申请存储权限即可读写，故一期不申请
+         READ_EXTERNAL_STORAGE / WRITE_EXTERNAL_STORAGE / MANAGE_EXTERNAL_STORAGE。
+         若二期要把文件写进系统公共「下载」目录，需要另行评估 MediaStore 方案
+         与各 Android 版本的权限策略，详见 flutter_app/README.md。 -->
+
+    <application
+        android:label="PanApp"
+        android:name="${applicationName}"
+        android:icon="@mipmap/ic_launcher"
+        android:usesCleartextTraffic="true">
+
+        <!-- usesCleartextTraffic=true 仅为本地/局域网联调放行明文 HTTP（10.0.2.2、
+             192.168.x.x 等服务端地址）。正式发布请改为 false 并使用 HTTPS 域名，
+             或在 network_security_config.xml 中只允许自有调试域名明文。 -->
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:theme="@style/LaunchTheme"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize">
+
+            <meta-data
+              android:name="io.flutter.embedding.android.NormalTheme"
+              android:resource="@style/NormalTheme"
+              />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+
+        <!-- share_plus 的文件分享需要 FileProvider 把本地文件 Uri 暴露给微信等
+             目标应用。share_plus 插件自带了 provider 声明时可不重复添加；
+             若本地构建时提示 FileProvider 相关冲突/缺失，请按 share_plus 官方
+             Android 接入说明补齐 android:authorities="${applicationId}.fileprovider"
+             的 provider 与 res/xml/file_paths.xml。此处仅保留 FileProvider 占位
+             说明，不重复声明以避免与插件合并冲突。 -->
+
+        <meta-data
+            android:name="flutterEmbedding"
+            android:value="2" />
+    </application>
+
+    <queries>
+        <!-- iOS/Android 上 share_plus 需要 queries 探测可分享的目标应用；
+             Android 11+ 包可见性策略下，不声明 queries 时微信可能不出现在
+             系统分享面板里。intent_COMPLETES 见 share_plus 官方接入文档。 -->
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="*/*" />
+        </intent>
+    </queries>
+</manifest>

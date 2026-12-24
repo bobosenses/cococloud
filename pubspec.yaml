@@ -1,0 +1,41 @@
+name: pan_app
+description: "PanApp 网盘客户端（一期脚手架）：登录、文件列表、流式下载与系统分享，覆盖 Android / iOS / Windows / macOS。"
+# Prevent accidental publishing to pub.dev.
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.5.0 <4.0.0'
+  flutter: '>=3.24.0'
+
+# 一期目标平台：Android / iOS / Windows / macOS（pubspec 本身不声明平台清单，
+# 平台工程见 android/、ios/、windows/、macos/ 目录；Web 不在一期范围内）。
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # Material 默认图标字体（官方模板自带依赖）
+  cupertino_icons: ^1.0.8
+
+  # HTTP 客户端：登录/列表接口 + StreamedResponse 流式下载
+  http: ^1.2.2
+
+  # 系统分享面板：下载完成后把本地文件转发到微信等目标应用。
+  # 锁定 ^10.1.2 是因为一期代码使用 share_plus 10.x 的
+  # SharePlus.instance.share(ShareParams(...)) API；升级到 11+ 时请同步巡检该 API。
+  share_plus: ^10.1.2
+
+  # 跨平台目录定位：documents / applicationSupport / Android app 专属外部目录
+  path_provider: ^2.1.4
+
+  # Token 与服务器地址的本地持久化（SharedPreferences）
+  shared_preferences: ^2.3.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true

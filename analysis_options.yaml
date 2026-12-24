@@ -1,0 +1,6 @@
+# 官方 flutter_lints 规则入口（flutter create 默认配置）。
+include: package:flutter_lints/flutter.yaml
+
+linter:
+  rules:
+    # 一期保持模板默认规则，不额外关闭规则；如需调整请在此显式声明。

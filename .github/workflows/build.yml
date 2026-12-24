@@ -1,0 +1,46 @@
+name: CocoCloud native builds
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Target platform
+        required: true
+        type: choice
+        default: all
+        options: [all, windows, macos, ios]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(inputs.platform == 'all' && '["windows","macos","ios"]' || format('["{0}"]', inputs.platform)) }}
+    runs-on: ${{ matrix.target == 'windows' && 'windows-2022' || 'macos-15' }}
+    timeout-minutes: 45
+    env:
+      PUB_HOSTED_URL: https://pub.dev
+      FLUTTER_STORAGE_BASE_URL: https://storage.googleapis.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+          cache: true
+      - name: Test and build
+        run: python tool/build_release.py ${{ matrix.target }}
+      - name: Package unsigned iOS app for inspection
+        if: matrix.target == 'ios'
+        run: ditto -c -k --keepParent build/ios/iphoneos/Runner.app build/CocoCloud-ios-unsigned.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CocoCloud-${{ matrix.target }}-${{ github.run_number }}
+          path: build/*.zip
+          if-no-files-found: error
+          retention-days: 1

@@ -1,0 +1,70 @@
+# Flutter / Dart / Pub 相关（官方 flutter create 生成的 .gitignore 简化版）
+.dart_tool/
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+/build/
+
+# 本地环境文件（由 flutter pub get / 工具链自动生成，不要提交）
+local.properties
+# 说明：ios/Runner 与 macos/Runner 下的 GeneratedPluginRegistrant.* 占位文件
+# 已随脚手架提交（本地 flutter pub get 后会被工具链覆盖，请勿手改）；
+# Windows 的 generated_plugin_registrant.cc / generated_plugins.cmake 与官方模板
+# 一致地由下方规则忽略（磁盘上的占位仅供无 SDK 时浏览工程结构，构建前 pub get
+# 会重新生成真实文件）。Generated.xcconfig 与 ephemeral/ 同样不要提交。
+ios/Flutter/Generated.xcconfig
+ios/Flutter/flutter_export_environment.sh
+macos/Flutter/ephemeral/
+windows/flutter/ephemeral/
+windows/flutter/generated_plugin_registrant.cc
+windows/flutter/generated_plugins.cmake
+
+# Android 构建产物
+android/app/debug/
+android/app/profile/
+android/app/release/
+android/.gradle/
+android/local.properties
+
+# iOS / macOS
+ios/Pods/
+macos/Pods/
+**/*.xcworkspace/xcuserdata/
+**/xcuserdata/
+
+# IDE / 操作系统
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# 符号表（构建时生成）
+app.*.symbols
+app.*.map.json
+android/key.properties
+android/keystore/
+**/key.properties
+**/*.jks
+**/*.keystore
+.flutter-plugins
+**/ephemeral/
+**/.secrets/
+**/GeneratedPluginRegistrant.java
+**/GeneratedPluginRegistrant.swift
+windows/flutter/generated_plugin_registrant.h
+.env
+.env.*
+*.pem
+*.p12
+*.p8
+*.mobileprovision
+*.key
+*.db
+*.sqlite*
+*.apk
+*.ipa
+*.aab
+*.log
+__pycache__/
+android/key.properties.sample
