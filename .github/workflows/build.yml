@@ -53,7 +53,7 @@ jobs:
     needs: build
     if: >-
       always() && !cancelled() && github.ref == 'refs/heads/main' &&
-      ((github.event_name == 'push' && github.event.before == '6bb1231dd25d005448be752b9dadee44db48ea7a') ||
+      ((github.event_name == 'push' && github.event.before == '4448d691b0fd8f6dd95d351dd58de81d3a1c7b7d') ||
       (inputs.platform == 'all' && needs.build.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -61,7 +61,7 @@ jobs:
       actions: read
       contents: write
     env:
-      SOURCE: ${{ github.event_name == 'push' && github.event.before || github.sha }}
+      SOURCE: ${{ github.event_name == 'push' && '6bb1231dd25d005448be752b9dadee44db48ea7a' || github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -101,6 +101,9 @@ jobs:
         run: |
           set -euo pipefail
           mapfile -t files < <(awk '{print $2}' SHA256SUMS.txt)
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" \
+          args=(--target "$SOURCE")
+          if [[ $GITHUB_EVENT_NAME == push ]]; then args=(--verify-tag); fi
+          exec 2> >(tee >(while IFS= read -r line; do printf '::error::%s\n' "$line"; done) >&2)
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${args[@]}" \
             --title "CocoCloud $TAG" --notes "Windows x64 请完整解压后运行 pan_app.exe。macOS 未公证。iOS 是未签名的 Runner.app 验证包，不能直接安装。SHA256SUMS.txt 提供文件校验值。" \
             "${files[@]}" SHA256SUMS.txt
