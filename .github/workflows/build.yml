@@ -1,8 +1,5 @@
 name: CocoCloud native builds
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/build.yml']
   workflow_dispatch:
     inputs:
       platform:
@@ -15,7 +12,6 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -52,16 +48,14 @@ jobs:
   release:
     needs: build
     if: >-
-      always() && !cancelled() && github.ref == 'refs/heads/main' &&
-      ((github.event_name == 'push' && needs.build.result == 'skipped') ||
-       (inputs.platform == 'all' && needs.build.result == 'success'))
+      github.ref == 'refs/heads/main' && inputs.platform == 'all' && needs.build.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:
       actions: read
       contents: write
     env:
-      SOURCE: ${{ github.event_name == 'push' && 'e10120edf532721a1ac33afec21bd60631d64bce' || github.sha }}
+      SOURCE: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,8 +63,6 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          github-token: ${{ github.token }}
-          run-id: ${{ github.event_name == 'push' && '51557461168' || github.run_id }}
           pattern: CocoCloud-*
           merge-multiple: true
           path: packages
@@ -102,7 +94,6 @@ jobs:
           set -euo pipefail
           mapfile -t files < <(awk '{print $2}' SHA256SUMS.txt)
           args=(--target "$SOURCE")
-          if [[ $GITHUB_EVENT_NAME == push ]]; then args=(--verify-tag); fi
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $TAG already exists. Keeping published assets unchanged."
             exit 0
