@@ -3,7 +3,7 @@ description: "PanApp 网盘客户端（一期脚手架）：登录、文件列�
 # Prevent accidental publishing to pub.dev.
 publish_to: 'none'
 
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: '>=3.5.0 <4.0.0'
@@ -17,6 +17,7 @@ dependencies:
 
   # Material 默认图标字体（官方模板自带依赖）
   cupertino_icons: ^1.0.8
+  file_selector: ^1.0.3
 
   # HTTP 客户端：登录/列表接口 + StreamedResponse 流式下载
   http: ^1.2.2

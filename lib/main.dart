@@ -88,9 +88,19 @@ class _PanAppState extends State<PanApp> {
       title: AppConfig.appName,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
-        useMaterial3: true,
-      ),
+          colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff1677ff))
+              .copyWith(
+                  primary: const Color(0xff1167df),
+                  surface: Colors.white,
+                  surfaceContainerLow: const Color(0xfff3f6fb))),
+      darkTheme: ThemeData(
+          colorScheme: ColorScheme.fromSeed(
+                  seedColor: const Color(0xff4c9aff),
+                  brightness: Brightness.dark)
+              .copyWith(
+                  primary: const Color(0xff86baff),
+                  surface: const Color(0xff171a21),
+                  surfaceContainerLow: const Color(0xff20252e))),
       home: token == null || token.isEmpty
           ? LoginPage(
               tokenStorage: _tokenStorage,

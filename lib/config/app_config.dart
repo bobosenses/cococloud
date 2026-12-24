@@ -24,7 +24,7 @@ class AppConfig {
   );
 
   /// 应用显示名。
-  static const String appName = 'PanApp';
+  static const String appName = 'CocoCloud';
 
   // --- SharedPreferences key（TokenStorage 使用）---
 

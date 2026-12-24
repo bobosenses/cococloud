@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:typed_data';
+import 'package:file_selector/file_selector.dart';
 
 import 'package:http/http.dart' as http;
 
@@ -100,7 +102,7 @@ class ApiClient {
       throw ApiException('登录已失效，请重新登录。', statusCode: 401);
     }
 
-    final query = <String, String>{};
+    final query = <String, String>{'scope': 'mine'};
     if (prefix.isNotEmpty) query['prefix'] = prefix;
     final uri = _uri('/api/files', query);
 
@@ -137,6 +139,67 @@ class ApiClient {
 
   /// 拼出带查询参数的完整 URI。查询参数用 `Uri.replace` 编码，
   /// key 中的 `/`、中文、空格都能正确转义。
+  Future<Uint8List> _send(http.BaseRequest request,
+      {int limit = 12 * 1024 * 1024}) async {
+    final token = await tokenStorage.readToken();
+    if (token == null || token.isEmpty) {
+      throw ApiException('请重新登录', statusCode: 401);
+    }
+    request.headers['Authorization'] = 'Bearer $token';
+    request.followRedirects = false;
+    final response =
+        await _http.send(request).timeout(const Duration(minutes: 15));
+    final bytes = await response.stream
+        .fold<BytesBuilder>(BytesBuilder(copy: false), (buffer, chunk) {
+      if (buffer.length + chunk.length > limit) {
+        throw ApiException('文件过大，请下载后查看');
+      }
+      return buffer..add(chunk);
+    }).timeout(const Duration(seconds: 60));
+    final result = bytes.takeBytes();
+    final code = response.statusCode;
+    if (code < 200 || code >= 300) {
+      throw ApiException(
+          _serverMessage(_tryDecode(utf8.decode(result, allowMalformed: true)),
+              fallback: '请求失败 ($code)'),
+          statusCode: code);
+    }
+    return result;
+  }
+
+  Future<Map<String, dynamic>> drive(String route,
+      [Map<String, dynamic>? data]) async {
+    final request =
+        http.Request(data == null ? 'GET' : 'POST', _uri('/api/$route'));
+    if (data != null) {
+      request.headers['Content-Type'] = 'application/json; charset=utf-8';
+      request.bodyBytes = utf8.encode(jsonEncode(data));
+    }
+    return jsonDecode(utf8.decode(await _send(request)))
+        as Map<String, dynamic>;
+  }
+
+  Future<Uint8List> preview(String key) =>
+      _send(http.Request('GET', _uri('/api/files/download', {'key': key})));
+  Future<void> upload(
+      String prefix, XFile file, void Function(double) progress) async {
+    final size = await file.length();
+    var sent = 0;
+    final request = http.MultipartRequest('POST', _uri('/api/files/upload'));
+    request.fields.addAll(
+        {'prefix': prefix.replaceFirst(RegExp(r'/+$'), ''), 'name': file.name});
+    request.files.add(http.MultipartFile(
+        'file',
+        file.openRead().map((part) {
+          sent += part.length;
+          if (size > 0) progress(sent / size);
+          return part;
+        }),
+        size,
+        filename: 'upload.bin'));
+    await _send(request);
+  }
+
   Uri _uri(String path, [Map<String, String>? query]) {
     final base = Uri.parse(baseUrl);
     final merged = Uri(

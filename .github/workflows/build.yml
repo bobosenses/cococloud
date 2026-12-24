@@ -1,5 +1,7 @@
 name: CocoCloud native builds
 on:
+  push:
+    branches: ['preview/1.1.0']
   workflow_dispatch:
     inputs:
       platform:
@@ -15,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(inputs.platform == 'all' && '["windows","macos","ios"]' || format('["{0}"]', inputs.platform)) }}
+        target: ${{ fromJSON((github.event_name == 'push' || inputs.platform == 'all') && '["windows","macos","ios"]' || format('["{0}"]', inputs.platform)) }}
     runs-on: ${{ matrix.target == 'windows' && 'windows-2022' || 'macos-15' }}
     timeout-minutes: 45
     env:
@@ -43,7 +45,7 @@ jobs:
           name: CocoCloud-${{ matrix.target }}-${{ github.run_number }}
           path: build/*.zip
           if-no-files-found: error
-          retention-days: 1
+          retention-days: ${{ github.event_name == 'push' && 7 || 1 }}
           overwrite: true
   release:
     needs: build

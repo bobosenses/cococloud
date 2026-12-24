@@ -1,462 +1,607 @@
+import 'dart:convert';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
-
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/file_item.dart';
 import '../services/api_client.dart';
 import '../services/download_service.dart';
 import '../services/token_storage.dart';
+part 'drive_actions.dart';
 
-/// 文件列表页（根目录浏览 + 文件夹下钻 + 点击下载 + 系统分享）。
-///
-/// - 初始按当前有效 [prefix] 拉取 `GET /api/files?prefix=<prefix>`；
-/// - 文件夹点击 → 下钻一层（key 以 `/` 结尾，直接用作下一层 prefix）；
-/// - 文件点击 → 流式下载到本地并显示进度，完成后弹窗确认是否调用系统
-///   分享面板（share_plus）转发到微信等目标应用；
-/// - 任一接口返回 401 → 清 token 并回调根组件跳回登录页；
-/// - 一期状态管理为原生 [StatefulWidget] + [setState]，无重型框架。
 class FileListPage extends StatefulWidget {
-  const FileListPage({
-    super.key,
-    required this.apiClient,
-    required this.downloadService,
-    required this.tokenStorage,
-    required this.onLoggedOut,
-  });
-
+  const FileListPage(
+      {super.key,
+      required this.apiClient,
+      required this.downloadService,
+      required this.tokenStorage,
+      required this.onLoggedOut});
   final ApiClient apiClient;
   final DownloadService downloadService;
   final TokenStorage tokenStorage;
-
-  /// 登出 / 401 时回调根组件：清 token 并切回登录页。
   final Future<void> Function() onLoggedOut;
-
   @override
-  State<FileListPage> createState() => _FileListPageState();
+  State<FileListPage> createState() => _Drive();
 }
 
-class _FileListPageState extends State<FileListPage> {
-  /// 当前浏览目录（服务端 prefix，根目录为空串；文件夹 key 本身即下一层 prefix）。
-  String _prefix = '';
+const sections = ['我的文件', '传输中心', '我的分享', '回收站'];
+const symbols = [
+  Icons.folder_rounded,
+  Icons.swap_vert_rounded,
+  Icons.link_rounded,
+  Icons.delete_outline_rounded
+];
+const blue = Color(0xff1677ff);
+String date(DateTime? t) =>
+    t == null ? '—' : t.toLocal().toString().substring(0, 16);
+String clean(String s) => s.replaceFirst(RegExp(r'/+$'), '');
+String parentOf(String s) {
+  final p = clean(s);
+  return p.substring(0, p.lastIndexOf('/') + 1);
+}
 
-  List<FileItem> _items = const [];
-  bool _loading = true;
-  String? _error;
-
-  /// 正在下载的文件 key（同一时刻只允许一个下载任务）。
-  String? _downloadingKey;
-
-  /// 当前下载进度 0~1，未知总量时为 null（显示不定进度条）。
-  double? _downloadProgress;
-  int _downloadReceived = 0;
-  int? _downloadTotal;
+class _Drive extends State<FileListPage> {
+  final scaffold = GlobalKey<ScaffoldState>();
+  final search = TextEditingController();
+  final focus = FocusNode();
+  final selected = <String>{};
+  final history = <String>[];
+  List<FileItem> files = [];
+  List<dynamic> records = [];
+  Map<String, dynamic>? quota;
+  int page = 0, generation = 0, sort = 0;
+  String prefix = '', error = '', activity = '';
+  bool loading = false, grid = false, reverse = false, busy = false;
+  double? progress;
+  ApiClient get api => widget.apiClient;
+  ColorScheme get colors => Theme.of(context).colorScheme;
+  bool get wide => MediaQuery.sizeOf(context).width >= 820;
+  void change(VoidCallback fn) {
+    if (mounted) setState(fn);
+  }
 
   @override
   void initState() {
     super.initState();
-    _load();
+    load();
+    preferences();
   }
 
-  // ---------------------------------------------------------------- 加载
-
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
+  Future<void> preferences() async {
+    final p = await SharedPreferences.getInstance();
+    change(() {
+      grid = p.getBool('drive.grid') ?? false;
+      sort = p.getInt('drive.sort') ?? 0;
+      reverse = p.getBool('drive.reverse') ?? false;
     });
-    try {
-      final items = await widget.apiClient.listFiles(prefix: _prefix);
-      if (!mounted) return;
-      setState(() {
-        _items = items;
-        _loading = false;
-      });
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      if (e.isUnauthorized) {
-        await _forceLogout();
-        return;
-      }
-      setState(() {
-        _loading = false;
-        _error = e.message;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _error = '加载失败：$e';
-      });
+  }
+
+  Future<void> savePrefs() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setBool('drive.grid', grid);
+    await p.setInt('drive.sort', sort);
+    await p.setBool('drive.reverse', reverse);
+  }
+
+  @override
+  void dispose() {
+    generation++;
+    focus.dispose();
+    search.dispose();
+    super.dispose();
+  }
+
+  void message(String text) {
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(text)));
     }
   }
 
-  /// 401 统一出口：清 token 并回到登录页（保留服务器地址方便重登）。
-  Future<void> _forceLogout() async {
-    await widget.tokenStorage.clearToken();
+  Future<void> logout() async {
     if (!mounted) return;
+    Navigator.of(context).popUntil((r) => r.isFirst);
     await widget.onLoggedOut();
   }
 
-  void _showError(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  // ---------------------------------------------------------------- 导航
-
-  Future<void> _openFolder(FileItem folder) async {
-    final previous = _prefix;
-    setState(() => _prefix = folder.key);
-    try {
-      final items = await widget.apiClient.listFiles(prefix: folder.key);
-      if (!mounted) return;
-      setState(() {
-        _items = items;
-        _loading = false;
-      });
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      if (e.isUnauthorized) {
-        await _forceLogout();
-        return;
-      }
-      setState(() {
-        _prefix = previous;
-        _error = e.message;
-      });
-      _showError(e.message);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _prefix = previous);
-      _showError('加载失败：$e');
-    }
-  }
-
-  Future<bool> _goBack() async {
-    if (_prefix.isEmpty) return true;
-    final trimmed = _prefix.replaceAll(RegExp(r'/+$'), '');
-    final index = trimmed.lastIndexOf('/');
-    final parent = index >= 0 ? trimmed.substring(0, index + 1) : '';
-    await _loadPrefix(parent, fallback: _prefix);
-    return false;
-  }
-
-  Future<void> _loadPrefix(String prefix, {required String fallback}) async {
-    setState(() {
-      _prefix = prefix;
-      _loading = true;
-      _error = null;
+  Future<void> load() async {
+    final stamp = ++generation;
+    change(() {
+      loading = true;
+      error = '';
+      selected.clear();
+      files = [];
+      records = [];
     });
     try {
-      final items = await widget.apiClient.listFiles(prefix: prefix);
-      if (!mounted) return;
-      setState(() {
-        _items = items;
-        _loading = false;
-      });
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      if (e.isUnauthorized) {
-        await _forceLogout();
+      if (page == 0) {
+        final list = await api.listFiles(prefix: prefix);
+        if (stamp == generation) files = list;
+      }
+      if (page >= 2) {
+        final data = await api.drive(page == 2 ? 'shares' : 'trash');
+        if (stamp == generation) records = data['items'] as List;
+      }
+    } catch (e) {
+      if (stamp != generation) return;
+      if (e is ApiException && e.isUnauthorized) {
+        await logout();
         return;
       }
-      setState(() {
-        _prefix = fallback;
-        _loading = false;
-        _error = e.message;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _prefix = fallback;
-        _loading = false;
-        _error = '加载失败：$e';
-      });
+      error = e.toString();
     }
-  }
-
-  // ---------------------------------------------------------------- 下载
-
-  Future<void> _download(FileItem item) async {
-    if (_downloadingKey != null) {
-      _showError('已有下载任务在进行中，请等待完成。');
-      return;
-    }
-    setState(() {
-      _downloadingKey = item.key;
-      _downloadProgress = null;
-      _downloadReceived = 0;
-      _downloadTotal = null;
-    });
-
-    DownloadedFile downloaded;
+    if (stamp != generation) return;
+    change(() => loading = false);
     try {
-      downloaded = await widget.downloadService.downloadFile(
-        key: item.key,
-        fileName: item.name,
-        onProgress: (received, total) {
-          if (!mounted) return;
-          setState(() {
-            _downloadReceived = received;
-            _downloadTotal = total;
-            _downloadProgress =
-                (total == null || total <= 0) ? null : received / total;
-          });
-        },
-      );
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() => _downloadingKey = null);
-      if (e.isUnauthorized) {
-        await _forceLogout();
-        return;
-      }
-      _showError(e.message);
-      return;
+      final q = await api.drive('quota');
+      if (stamp == generation) change(() => quota = q);
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _downloadingKey = null);
-      _showError('下载失败：$e');
-      return;
+      if (stamp == generation && e is ApiException && e.isUnauthorized) {
+        await logout();
+      }
     }
-
-    if (!mounted) return;
-    setState(() => _downloadingKey = null);
-    await _confirmShare(downloaded, item);
   }
 
-  /// 下载完成后询问是否拉起系统分享面板。
-  Future<void> _confirmShare(DownloadedFile downloaded, FileItem item) async {
-    final path = downloaded.file.path;
-    final share = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('下载完成'),
-        content: Text(
-          '已保存到：$path\n'
-          '大小：${downloaded.bytesReceived} 字节。\n\n'
-          '是否通过系统分享面板转发？（可选微信、QQ、邮件等）',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('仅保存'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('分享'),
-          ),
+  void go(int index, [String path = '']) {
+    search.clear();
+    focus.unfocus();
+    page = index;
+    prefix = path;
+    load();
+  }
+
+  void back() {
+    if (selected.isNotEmpty) {
+      change(selected.clear);
+    } else if (page != 0 || prefix.isNotEmpty) {
+      go(0, parentOf(prefix));
+    }
+  }
+
+  List<FileItem> get visible {
+    final q = search.text.trim().toLowerCase();
+    final list = files.where((e) => e.name.toLowerCase().contains(q)).toList();
+    list.sort((a, b) {
+      if (a.isDirectory != b.isDirectory) return a.isDirectory ? -1 : 1;
+      final cmp = switch (sort) {
+        1 => (a.size ?? 0).compareTo(b.size ?? 0),
+        2 => (a.lastModified?.millisecondsSinceEpoch ?? 0)
+            .compareTo(b.lastModified?.millisecondsSinceEpoch ?? 0),
+        _ => a.name.toLowerCase().compareTo(b.name.toLowerCase())
+      };
+      return reverse ? -cmp : cmp;
+    });
+    return list;
+  }
+
+  void toggle(FileItem f) => change(() {
+        if (!selected.remove(f.key)) selected.add(f.key);
+      });
+  void all() {
+    final list = visible;
+    change(() {
+      if (selected.length == list.length) {
+        selected.clear();
+      } else {
+        selected.addAll(list.map((e) => e.key));
+      }
+    });
+  }
+
+  Widget button(String label, IconData icon, VoidCallback? fn) =>
+      IconButton(tooltip: label, icon: Icon(icon, size: 21), onPressed: fn);
+  Widget sidebar() {
+    final q = quota;
+    return ColoredBox(
+        color: colors.surfaceContainerLow,
+        child: Column(children: [
+          const Padding(
+              padding: EdgeInsets.fromLTRB(20, 26, 12, 27),
+              child: Row(children: [
+                Icon(Icons.cloud_rounded, color: blue, size: 34),
+                SizedBox(width: 9),
+                Flexible(
+                    child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text('CocoCloud',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 20,
+                                letterSpacing: -.6))))
+              ])),
+          Expanded(
+              child: ListView(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  children: [
+                for (int i = 0; i < 4; i++)
+                  Padding(
+                      padding: const EdgeInsets.only(bottom: 5),
+                      child: Material(
+                          color: i == page
+                              ? blue.withOpacity(.12)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(10),
+                          child: ListTile(
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10)),
+                              selected: i == page,
+                              selectedColor: colors.primary,
+                              leading: Icon(symbols[i], size: 21),
+                              title: Text(sections[i],
+                                  style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600)),
+                              onTap: () {
+                                if (!wide) scaffold.currentState?.closeDrawer();
+                                go(i);
+                              }))),
+                const Divider(height: 36),
+                Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('存储空间',
+                              style: TextStyle(fontWeight: FontWeight.w600)),
+                          const SizedBox(height: 10),
+                          if (q != null) ...[
+                            if ((q['limit'] as int) > 0)
+                              LinearProgressIndicator(
+                                  value: (q['used'] / q['limit'] as double)
+                                      .clamp(0, 1)),
+                            Text(
+                                '${formatFileSize(q['used'])} / ${q['limit'] == 0 ? '不限额' : formatFileSize(q['limit'])}'),
+                            Text('回收站 ${formatFileSize(q['trash'])}',
+                                style: Theme.of(context).textTheme.bodySmall)
+                          ] else
+                            const Text('暂无统计')
+                        ]))
+              ])),
+          ListTile(
+              leading: const Icon(Icons.logout, size: 20),
+              title: const Text('退出登录'),
+              enabled: !busy,
+              onTap: logout)
+        ]));
+  }
+
+  Widget header() => Row(children: [
+        if (!wide)
+          button('菜单', Icons.menu, () => scaffold.currentState?.openDrawer()),
+        Expanded(
+            child: Text(sections[page],
+                style: const TextStyle(
+                    fontSize: 21, fontWeight: FontWeight.bold))),
+        if (page == 0) ...[
+          if (wide)
+            FilledButton.icon(
+                onPressed: busy ? null : upload,
+                icon: const Icon(Icons.cloud_upload_outlined, size: 20),
+                label: const Text('上传文件'))
+          else
+            button('上传文件', Icons.cloud_upload_outlined, busy ? null : upload),
+          button('新建文件夹', Icons.create_new_folder_outlined, busy ? null : mkdir)
         ],
-      ),
-    );
-    if (share != true || !mounted) return;
-
-    try {
-      await widget.downloadService.shareDownloadedFile(
-        downloaded.file,
-        text: '分享文件：${item.name}',
-        subject: item.name,
-      );
-    } catch (e) {
-      if (!mounted) return;
-      _showError('分享失败：$e');
-    }
+        button('刷新', Icons.refresh, load)
+      ]);
+  Widget controls(List<FileItem> list) {
+    final paths = prefix.split('/').where((s) => s.isNotEmpty).toList();
+    return Column(children: [
+      Row(children: [
+        Expanded(
+            child: TextField(
+                controller: search,
+                focusNode: focus,
+                onChanged: (_) => change(selected.clear),
+                decoration: InputDecoration(
+                    hintText: '搜索当前目录',
+                    isDense: true,
+                    prefixIcon: const Icon(Icons.search, size: 20),
+                    suffixIcon: search.text.isEmpty
+                        ? null
+                        : button(
+                            '清空',
+                            Icons.close,
+                            () => change(() {
+                                  search.clear();
+                                  selected.clear();
+                                })),
+                    filled: true,
+                    fillColor: colors.surfaceContainerLow,
+                    border: OutlineInputBorder(
+                        borderSide: BorderSide.none,
+                        borderRadius: BorderRadius.circular(12))))),
+        PopupMenuButton<int>(
+            tooltip: '排序',
+            icon: Icon(reverse ? Icons.south : Icons.north, size: 20),
+            onSelected: (i) {
+              change(() {
+                reverse = i == sort ? !reverse : i != 0;
+                sort = i;
+              });
+              savePrefs();
+            },
+            itemBuilder: (_) => [
+                  for (int i = 0; i < 3; i++)
+                    CheckedPopupMenuItem(
+                        value: i,
+                        checked: sort == i,
+                        child: Text(['名称', '大小', '修改时间'][i]))
+                ]),
+        button(grid ? '列表视图' : '网格视图',
+            grid ? Icons.view_list_outlined : Icons.grid_view_rounded, () {
+          change(() => grid = !grid);
+          savePrefs();
+        })
+      ]),
+      SizedBox(
+          height: 48,
+          child: Row(children: [
+            if (prefix.isNotEmpty) button('上一级', Icons.arrow_back, back),
+            Expanded(
+                child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(children: [
+                      TextButton(
+                          onPressed: () => go(0), child: const Text('全部文件')),
+                      for (int i = 0; i < paths.length; i++) ...[
+                        const Icon(Icons.chevron_right, size: 16),
+                        TextButton(
+                            onPressed: () =>
+                                go(0, '${paths.take(i + 1).join('/')}/'),
+                            child: Text(paths[i]))
+                      ]
+                    ]))),
+            Text('${list.length} 项',
+                style: Theme.of(context).textTheme.bodySmall)
+          ])),
+      if (list.isNotEmpty)
+        Row(children: [
+          Checkbox(
+              tristate: true,
+              value: selected.isEmpty
+                  ? false
+                  : selected.length == list.length
+                      ? true
+                      : null,
+              onChanged: (_) => all()),
+          if (selected.isEmpty) ...[
+            const Expanded(child: Text('名称')),
+            if (wide) ...[
+              const SizedBox(width: 100, child: Text('大小')),
+              const SizedBox(width: 214, child: Text('修改时间'))
+            ]
+          ] else ...[
+            Expanded(child: Text('已选 ${selected.length}')),
+            for (final e in {
+              '复制': Icons.copy_outlined,
+              '移动': Icons.drive_file_move_outline,
+              '删除': Icons.delete_outline
+            }.entries)
+              button(
+                  e.key,
+                  e.value,
+                  busy
+                      ? null
+                      : () => batch(
+                          e.key,
+                          files
+                              .where((f) => selected.contains(f.key))
+                              .toList())),
+            button('取消选择', Icons.close, () => change(selected.clear))
+          ]
+        ]),
+      const Divider(height: 1)
+    ]);
   }
 
-  // ---------------------------------------------------------------- UI
-
-  IconData _iconFor(FileItem item) {
-    if (item.isDirectory) return Icons.folder;
-    if (item.isImage) return Icons.image_outlined;
-    if (item.isVideo) return Icons.play_circle_outline;
-    if (item.isAudio) return Icons.music_note_outlined;
-    if (item.isArchive) return Icons.archive_outlined;
-    return Icons.description_outlined;
+  Widget glyph(FileItem f, {double size = 36}) {
+    final (icon, tint) = switch (f.extension.toLowerCase()) {
+      _ when f.isDirectory => (Icons.folder_rounded, const Color(0xffffb439)),
+      _ when f.isImage => (Icons.image_rounded, Colors.teal),
+      _ when f.isVideo => (Icons.smart_display_rounded, Colors.pink),
+      _ when f.isAudio => (Icons.audiotrack, Colors.purple),
+      _ when f.isArchive => (Icons.folder_zip_rounded, Colors.orange),
+      '.apk' => (Icons.android, Colors.green),
+      '.pdf' => (Icons.picture_as_pdf, Colors.red),
+      '.xlsx' || '.csv' => (Icons.table_chart, Colors.teal),
+      _ => (Icons.description_rounded, blue)
+    };
+    return Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+            color: tint.withOpacity(.12),
+            borderRadius: BorderRadius.circular(10)),
+        child: Icon(icon, color: tint, size: size * .69));
   }
 
-  Color _colorFor(BuildContext context, FileItem item) {
-    final scheme = Theme.of(context).colorScheme;
-    if (item.isDirectory) return scheme.primary;
-    if (item.isImage) return Colors.green;
-    if (item.isVideo) return Colors.red;
-    if (item.isAudio) return Colors.purple;
-    if (item.isArchive) return Colors.orange;
-    return scheme.onSurfaceVariant;
-  }
-
-  String _subtitleFor(FileItem item) {
-    if (item.isDirectory) return '文件夹';
-    final parts = <String>[formatFileSize(item.size)];
-    if (item.mimeType != null && item.mimeType!.isNotEmpty) {
-      parts.add(item.mimeType!);
-    }
-    final modified = item.lastModified;
-    if (modified != null) {
-      final local = modified.toLocal();
-      String two(int value) => value.toString().padLeft(2, '0');
-      parts.add(
-        '${local.year}-${two(local.month)}-${two(local.day)} '
-        '${two(local.hour)}:${two(local.minute)}',
-      );
-    }
-    return parts.join(' · ');
-  }
-
-  Widget _buildProgressBanner(FileItem? item) {
-    final total = _downloadTotal;
-    final label = item == null
-        ? '下载中… 已接收 $_downloadReceived 字节'
-        : '正在下载 ${item.name}… 已接收 $_downloadReceived'
-              '${total != null ? ' / $total 字节' : ' 字节'}';
+  Widget tile(FileItem f) {
+    final active = selected.contains(f.key);
+    final check = Checkbox(value: active, onChanged: (_) => toggle(f));
+    final more = button('更多操作', Icons.more_horiz, busy ? null : () => menu(f));
+    final name = Text(f.name,
+        overflow: TextOverflow.ellipsis,
+        maxLines: 1,
+        style: const TextStyle(fontWeight: FontWeight.w500));
+    final size = f.isDirectory ? '文件夹' : formatFileSize(f.size);
+    final time = date(f.lastModified);
     return Material(
-      color: Theme.of(context).colorScheme.primaryContainer,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        child: Column(
-          children: [
-            Row(
-              children: [
-                const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-                const SizedBox(width: 12),
-                Expanded(child: Text(label)),
-              ],
-            ),
-            const SizedBox(height: 8),
-            LinearProgressIndicator(value: _downloadProgress),
-          ],
-        ),
-      ),
-    );
+        color: active
+            ? blue.withOpacity(.11)
+            : grid
+                ? colors.surfaceContainerLow
+                : Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onSecondaryTapDown: busy ? null : (d) => menu(f, d.globalPosition),
+            onLongPress: () => toggle(f),
+            onTap: () {
+              if (selected.isNotEmpty) {
+                toggle(f);
+              } else if (f.isDirectory) {
+                go(0, f.key);
+              } else if (!busy) {
+                preview(f);
+              }
+            },
+            child: grid
+                ? Column(children: [
+                    Row(children: [check, const Spacer(), more]),
+                    glyph(f, size: 48),
+                    const SizedBox(height: 10),
+                    Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: name),
+                    Text(size, style: Theme.of(context).textTheme.bodySmall)
+                  ])
+                : SizedBox(
+                    height: 66,
+                    child: Row(children: [
+                      check,
+                      glyph(f),
+                      const SizedBox(width: 12),
+                      Expanded(
+                          child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                            name,
+                            if (!wide)
+                              Text('$size · $time',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodySmall)
+                          ])),
+                      if (wide) ...[
+                        SizedBox(width: 100, child: Text(size)),
+                        SizedBox(
+                            width: 134,
+                            child: Text(time,
+                                style: Theme.of(context).textTheme.bodySmall)),
+                        SizedBox(
+                            width: 40,
+                            child: f.isDirectory
+                                ? null
+                                : button('下载', Icons.file_download_outlined,
+                                    busy ? null : () => download(f)))
+                      ],
+                      more
+                    ]))));
+  }
+
+  Widget empty(String title, IconData icon, [Widget? action]) => Center(
+          child: SingleChildScrollView(
+              child: Column(children: [
+        Icon(icon, color: colors.primary, size: 54),
+        const SizedBox(height: 12),
+        Text(title, textAlign: TextAlign.center),
+        const SizedBox(height: 12),
+        if (action != null) action
+      ])));
+  Widget content(List<FileItem> list) {
+    if (loading) return const Center(child: CircularProgressIndicator());
+    if (error.isNotEmpty) {
+      return empty(error, Icons.cloud_off,
+          TextButton(onPressed: load, child: const Text('重新加载')));
+    }
+    if (page == 1) {
+      return history.isEmpty && activity.isEmpty
+          ? empty('本次登录还没有传输记录', symbols[1])
+          : ListView(children: [
+              for (final h in history)
+                ListTile(
+                    leading: Icon(h.startsWith('失败')
+                        ? Icons.error_outline
+                        : Icons.check_circle_outline),
+                    title: Text(h))
+            ]);
+    }
+    if (page >= 2) {
+      return records.isEmpty
+          ? empty('${sections[page]}为空', symbols[page])
+          : ListView.builder(
+              itemCount: records.length,
+              itemBuilder: (_, i) => record(records[i]));
+    }
+    if (list.isEmpty) {
+      return search.text.isNotEmpty
+          ? empty('没有匹配的文件', Icons.search_off)
+          : empty(
+              '文件夹还是空的',
+              Icons.folder_open,
+              OutlinedButton(
+                  onPressed: busy ? null : upload, child: const Text('上传到这里')));
+    }
+    return RefreshIndicator(
+        onRefresh: load,
+        child: grid
+            ? GridView.builder(
+                padding: const EdgeInsets.only(top: 12),
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 200,
+                    mainAxisExtent: 168,
+                    crossAxisSpacing: 10,
+                    mainAxisSpacing: 10),
+                itemCount: list.length,
+                itemBuilder: (_, i) => tile(list[i]))
+            : ListView.separated(
+                physics: const AlwaysScrollableScrollPhysics(),
+                itemCount: list.length,
+                itemBuilder: (_, i) => tile(list[i]),
+                separatorBuilder: (_, i) =>
+                    const Divider(height: 1, indent: 48)));
   }
 
   @override
   Widget build(BuildContext context) {
-    final downloadingItem = _downloadingKey == null
-        ? null
-        : _items.where((e) => e.key == _downloadingKey).firstOrNull;
-
+    final list = visible;
     return PopScope(
-      canPop: _prefix.isEmpty,
-      onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) _goBack();
-      },
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text(_prefix.isEmpty ? '文件列表' : _prefix),
-          leading: _prefix.isEmpty
-              ? null
-              : IconButton(
-                  icon: const Icon(Icons.arrow_back),
-                  onPressed: _goBack,
-                ),
-          actions: [
-            IconButton(
-              icon: const Icon(Icons.refresh),
-              tooltip: '刷新',
-              onPressed: _loading ? null : _load,
-            ),
-            IconButton(
-              icon: const Icon(Icons.logout),
-              tooltip: '退出登录',
-              onPressed: _forceLogout,
-            ),
-          ],
-        ),
-        body: Column(
-          children: [
-            if (_downloadingKey != null) _buildProgressBanner(downloadingItem),
-            Expanded(child: _buildBody()),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildBody() {
-    if (_loading) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (_error != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.error_outline, size: 48),
-              const SizedBox(height: 12),
-              Text(_error!, textAlign: TextAlign.center),
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: _load,
-                icon: const Icon(Icons.refresh),
-                label: const Text('重试'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    if (_items.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.folder_open_outlined, size: 64),
-            const SizedBox(height: 12),
-            Text(_prefix.isEmpty ? '暂无文件' : '该文件夹为空'),
-            const SizedBox(height: 16),
-            OutlinedButton.icon(
-              onPressed: _load,
-              icon: const Icon(Icons.refresh),
-              label: const Text('刷新'),
-            ),
-          ],
-        ),
-      );
-    }
-
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView.builder(
-        itemCount: _items.length,
-        itemBuilder: (context, index) {
-          final item = _items[index];
-          final isDownloading = item.key == _downloadingKey;
-          return ListTile(
-            leading: Icon(
-              _iconFor(item),
-              color: _colorFor(context, item),
-              size: 32,
-            ),
-            title: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-            subtitle: Text(_subtitleFor(item)),
-            trailing: item.isDirectory
-                ? const Icon(Icons.chevron_right)
-                : IconButton(
-                    icon: isDownloading
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.download_outlined),
-                    tooltip: isDownloading ? '下载中' : '下载',
-                    onPressed: isDownloading ? null : () => _download(item),
-                  ),
-            onTap: () {
-              if (item.isDirectory) {
-                _openFolder(item);
-              } else {
-                _download(item);
-              }
-            },
-          );
+        canPop: page == 0 && prefix.isEmpty && selected.isEmpty,
+        onPopInvokedWithResult: (didPop, result) {
+          if (!didPop) back();
         },
-      ),
-    );
+        child: CallbackShortcuts(
+            bindings: {
+              for (final meta in [true, false]) ...{
+                SingleActivator(LogicalKeyboardKey.keyA,
+                    meta: meta, control: !meta): () {
+                  if (page == 0 && !focus.hasFocus) all();
+                },
+                SingleActivator(LogicalKeyboardKey.keyF,
+                    meta: meta, control: !meta): focus.requestFocus
+              },
+              const SingleActivator(LogicalKeyboardKey.escape): back,
+              const SingleActivator(LogicalKeyboardKey.f5): load
+            },
+            child: Focus(
+                autofocus: true,
+                child: Scaffold(
+                    key: scaffold,
+                    drawer:
+                        wide ? null : Drawer(child: SafeArea(child: sidebar())),
+                    body: SafeArea(
+                        child: Row(children: [
+                      if (wide) SizedBox(width: 206, child: sidebar()),
+                      Expanded(
+                          child: Padding(
+                              padding: EdgeInsets.fromLTRB(wide ? 26 : 10,
+                                  wide ? 20 : 6, wide ? 26 : 10, 8),
+                              child: Column(children: [
+                                header(),
+                                const SizedBox(height: 14),
+                                if (activity.isNotEmpty) ...[
+                                  Text(activity,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis),
+                                  LinearProgressIndicator(value: progress),
+                                  const SizedBox(height: 8)
+                                ],
+                                if (page == 0) controls(list),
+                                Expanded(child: content(list))
+                              ])))
+                    ]))))));
   }
 }

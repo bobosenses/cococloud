@@ -15,7 +15,7 @@
          与各 Android 版本的权限策略，详见 flutter_app/README.md。 -->
 
     <application
-        android:label="PanApp"
+        android:label="CocoCloud"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true">
