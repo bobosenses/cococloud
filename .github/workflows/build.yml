@@ -1,5 +1,8 @@
 name: CocoCloud native builds
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/build.yml']
   workflow_dispatch:
     inputs:
       platform:
@@ -12,6 +15,7 @@ permissions:
   contents: read
 jobs:
   build:
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -44,3 +48,59 @@ jobs:
           path: build/*.zip
           if-no-files-found: error
           retention-days: 1
+          overwrite: true
+  release:
+    needs: build
+    if: >-
+      always() && !cancelled() && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && github.event.before == '6bb1231dd25d005448be752b9dadee44db48ea7a') ||
+      (inputs.platform == 'all' && needs.build.result == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      actions: read
+      contents: write
+    env:
+      SOURCE: ${{ github.event_name == 'push' && github.event.before || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event_name == 'push' && '51485393475' || github.run_id }}
+          pattern: CocoCloud-*
+          merge-multiple: true
+          path: packages
+      - name: Prepare verified packages
+        working-directory: packages
+        run: |
+          set -euo pipefail
+          mv PanApp-windows-x64.zip CocoCloud-windows-x64.zip
+          mv PanApp-macos.zip CocoCloud-macos.zip
+          for archive in CocoCloud-{windows-x64,macos,ios-unsigned}.zip; do
+            unzip -tq "$archive"
+          done
+          version=$(awk '/^version: / {print $2}' ../pubspec.yaml)
+          [[ $version =~ ^([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+$ ]]
+          tag=v${BASH_REMATCH[1]}
+          files=(CocoCloud-windows-x64.zip CocoCloud-macos.zip CocoCloud-ios-unsigned.zip)
+          if [[ $version == 1.0.0+1 ]]; then
+            curl -fsSL --retry 3 --max-time 90 https://pan.yexiaochong.cn/static/downloads/pan-app-1.0.0.apk -o CocoCloud-android.apk
+            echo '57cfe4a521d4919cd7d78ed8cd1a8bfd848102ddc15166bb9707ab885cd9be26  CocoCloud-android.apk' | sha256sum -c -
+            files+=(CocoCloud-android.apk)
+          fi
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+      - name: Publish complete release
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(awk '{print $2}' SHA256SUMS.txt)
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" \
+            --title "CocoCloud $TAG" --notes "Windows x64 请完整解压后运行 pan_app.exe。macOS 未公证。iOS 是未签名的 Runner.app 验证包，不能直接安装。SHA256SUMS.txt 提供文件校验值。" \
+            "${files[@]}" SHA256SUMS.txt
