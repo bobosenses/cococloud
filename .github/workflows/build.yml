@@ -1,7 +1,5 @@
 name: CocoCloud native builds
 on:
-  push:
-    branches: ['preview/1.1.0']
   workflow_dispatch:
     inputs:
       platform:
@@ -17,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON((github.event_name == 'push' || inputs.platform == 'all') && '["windows","macos","ios"]' || format('["{0}"]', inputs.platform)) }}
+        target: ${{ fromJSON(inputs.platform == 'all' && '["windows","macos","ios"]' || format('["{0}"]', inputs.platform)) }}
     runs-on: ${{ matrix.target == 'windows' && 'windows-2022' || 'macos-15' }}
     timeout-minutes: 45
     env:
@@ -45,7 +43,7 @@ jobs:
           name: CocoCloud-${{ matrix.target }}-${{ github.run_number }}
           path: build/*.zip
           if-no-files-found: error
-          retention-days: ${{ github.event_name == 'push' && 7 || 1 }}
+          retention-days: 1
           overwrite: true
   release:
     needs: build
@@ -81,9 +79,9 @@ jobs:
           [[ $version =~ ^([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+$ ]]
           tag=v${BASH_REMATCH[1]}
           files=(CocoCloud-windows-x64.zip CocoCloud-macos.zip CocoCloud-ios-unsigned.zip)
-          if [[ $version == 1.0.0+1 ]]; then
-            curl -fsSL --retry 3 --max-time 90 https://pan.yexiaochong.cn/static/downloads/pan-app-1.0.0.apk -o CocoCloud-android.apk
-            echo '57cfe4a521d4919cd7d78ed8cd1a8bfd848102ddc15166bb9707ab885cd9be26  CocoCloud-android.apk' | sha256sum -c -
+          if [[ $version == 1.1.0+2 ]]; then
+            curl -fsSL --retry 3 --max-time 90 https://pan.yexiaochong.cn/static/downloads/pan-app-1.1.0.apk -o CocoCloud-android.apk
+            echo 'd692abd35ba6986c3792ad26c44c608760e4e7a7cf1f877cb90038f1ed8d36df  CocoCloud-android.apk' | sha256sum -c -
             files+=(CocoCloud-android.apk)
           fi
           sha256sum "${files[@]}" > SHA256SUMS.txt
