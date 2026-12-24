@@ -152,7 +152,8 @@ void main() {
     final bytes = Uint8List(part + 3)..last = 123;
     double fraction = 0;
     await client.upload(
-        '', XFile.fromData(bytes, path: 'test.dmg'), (p) => fraction = p);
+        '', XFile.fromData(bytes, path: 'test.dmg'), (p) => fraction = p,
+        visibility: 'public');
     expect(fraction, 1);
     expect(offsets, [0, part]);
   });
@@ -162,7 +163,8 @@ void main() {
     await api.upload(
         '目录/',
         XFile.fromData(Uint8List.fromList([65, 66]), path: '中文.txt'),
-        (p) => fraction = p);
+        (p) => fraction = p,
+        visibility: 'public');
     final req = requests.single;
     expect(req.url.path, '/api/files/upload');
     expect(utf8.decode(req.bodyBytes), contains('中文.txt'));

@@ -193,13 +193,17 @@ class ApiClient {
 
   Future<Uint8List> preview(String key) =>
       _send(http.Request('GET', _uri('/api/files/download', {'key': key})));
-  Future<void> upload(
-      String prefix, XFile file, void Function(double) progress) async {
+  Future<void> upload(String prefix, XFile file, void Function(double) progress,
+      {required String visibility}) async {
     final size = await file.length();
     if (size > 2147483648) throw ApiException('单文件不能超过 2 GiB', statusCode: 413);
     if (size > 16 * 1024 * 1024) {
-      final session = await drive('files/upload/start',
-          {'prefix': prefix, 'name': file.name, 'size': size});
+      final session = await drive('files/upload/start', {
+        'prefix': prefix,
+        'name': file.name,
+        'size': size,
+        'visibility': visibility
+      });
       final id = session['id'] as String;
       final partSize = session['partSize'] as int;
       if (partSize <= 0 || partSize > 16 * 1024 * 1024) {
@@ -241,6 +245,7 @@ class ApiClient {
     }
     var sent = 0;
     final request = http.MultipartRequest('POST', _uri('/api/files/upload'));
+    request.fields['visibility'] = visibility;
     request.fields.addAll(
         {'prefix': prefix.replaceFirst(RegExp(r'/+$'), ''), 'name': file.name});
     request.files.add(http.MultipartFile(

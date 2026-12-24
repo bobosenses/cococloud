@@ -137,7 +137,41 @@ extension _DriveActions on _Drive {
     final dir = prefix;
     await run(() async {
       final picked = await openFiles();
-      if (picked.isEmpty) return;
+      if (picked.isEmpty || !mounted) return;
+      var choice = 'public';
+      final visibility = await showDialog<String>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+            builder: (ctx, update) => AlertDialog(
+                  title: const Text('文件可见性 · 必选'),
+                  content: SingleChildScrollView(
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Text('共 ${picked.length} 个文件 · 上传至 我的文件 /$dir'),
+                    for (final item in const [
+                      ('public', '企业公开', '已登录成员可以预览和下载'),
+                      ('private', '私有', '仅自己和管理员可见')
+                    ])
+                      RadioListTile<String>(
+                          contentPadding: EdgeInsets.zero,
+                          value: item.$1,
+                          groupValue: choice,
+                          title: Text(item.$2),
+                          subtitle: Text(item.$3),
+                          onChanged: (value) {
+                            if (value != null) update(() => choice = value);
+                          }),
+                  ])),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('取消')),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(ctx, choice),
+                        child: const Text('开始上传'))
+                  ],
+                )),
+      );
+      if (visibility == null) return;
       int count = 0;
       for (final file in picked) {
         if (!mounted) return;
@@ -146,7 +180,8 @@ extension _DriveActions on _Drive {
           progress = 0;
         });
         try {
-          await api.upload(dir, file, (p) => change(() => progress = p));
+          await api.upload(dir, file, (p) => change(() => progress = p),
+              visibility: visibility);
           history.insert(0, '上传成功 · ${file.name}');
           count++;
         } catch (e) {
