@@ -108,13 +108,14 @@ class ApiClient {
   // ---------------------------------------------------------------- 列表
 
   /// 列出 [prefix] 目录下的文件夹与文件（服务端 `entries`，文件夹在前、文件在后）。
-  Future<List<FileItem>> listFiles({String prefix = ''}) async {
+  Future<List<FileItem>> listFiles(
+      {String prefix = '', bool team = false}) async {
     final token = await tokenStorage.readToken();
     if (token == null || token.isEmpty) {
       throw ApiException('登录已失效，请重新登录。', statusCode: 401);
     }
 
-    final query = <String, String>{'scope': 'mine'};
+    final query = <String, String>{'scope': team ? 'team' : 'mine'};
     if (prefix.isNotEmpty) query['prefix'] = prefix;
     final uri = _uri('/api/files', query);
 
@@ -144,7 +145,9 @@ class ApiClient {
 
     final decoded = _decodeJson(response.body, response.statusCode);
     // 服务端形态是 {entries: [...]}；兼容裸数组与其他包裹键名见 FileItem.listFromJson。
-    return FileItem.listFromJson(decoded);
+    return FileItem.listFromJson(decoded is Map && decoded['entries'] is List
+        ? decoded['entries']
+        : decoded);
   }
 
   // ---------------------------------------------------------------- 工具

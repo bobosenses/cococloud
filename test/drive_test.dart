@@ -29,7 +29,23 @@ void main() {
           requests.add(req);
           expect(req.headers['authorization'], 'Bearer fixture');
           final data = switch (req.url.path) {
+            '/api/files' when req.url.queryParameters['scope'] == 'team' => {
+                'entries': [
+                  for (final key in [
+                    'users/a/test/子目录/共享.txt',
+                    'users/b/test/另一个.txt',
+                    'users/a/根.txt'
+                  ])
+                    {
+                      'key': key,
+                      'name': key.split('/').last,
+                      'type': 'file',
+                      'size': 6
+                    }
+                ]
+              },
             '/api/files' => {
+                'files': [],
                 'entries': [
                   {'key': '资料/', 'name': '资料', 'type': 'folder'},
                   {'key': long, 'name': long, 'size': 352000, 'type': 'file'},
@@ -78,6 +94,41 @@ void main() {
             onLoggedOut: () async {})));
     await t.pumpAndSettle();
   }
+
+  testWidgets(
+      'phone team files: separate owners, navigation, preview and read-only menu',
+      (t) async {
+    await mount(t, 360);
+    Future<void> tap(Finder target) async {
+      await t.tap(target);
+      await t.pumpAndSettle();
+    }
+
+    await tap(find.text('企业共享'));
+    expect(find.text('test'), findsNWidgets(2));
+    expect(find.text('根.txt'), findsOneWidget);
+    expect(find.text('共享.txt'), findsNothing);
+    expect(find.byType(Checkbox), findsNothing);
+    await tap(find.textContaining('a · 文件夹').first);
+    await tap(find.text('子目录'));
+    await tap(find.text('共享.txt'));
+    expect(requests.last.url.queryParameters['key'], 'users/a/test/子目录/共享.txt');
+    Navigator.of(t.element(find.byType(AlertDialog))).pop();
+    await t.pumpAndSettle();
+    await tap(find.byTooltip('更多操作'));
+    expect(find.text('删除'), findsNothing);
+    expect(find.text('下载'), findsOneWidget);
+    Navigator.of(t.element(find.byType(BottomSheet))).pop();
+    await t.pumpAndSettle();
+    await tap(find.byTooltip('上一级'));
+    await tap(find.byTooltip('上一级'));
+    expect(find.text('test'), findsNWidgets(2));
+    await t.enterText(find.byType(TextField), '另一个');
+    await t.pumpAndSettle();
+    expect(find.text('另一个.txt'), findsOneWidget);
+    await tap(find.text('我的文件'));
+    expect(find.text('note.txt'), findsOneWidget);
+  });
 
   for (final w in [320.0, 820.0, 1024.0]) {
     testWidgets('responsive drive $w', (t) async {

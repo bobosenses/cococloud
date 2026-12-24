@@ -287,17 +287,22 @@ extension _DriveActions on _Drive {
   }
 
   Future<void> menu(FileItem f, [Offset? position]) async {
-    final options = {
-      '详情': Icons.info_outline,
-      if (!f.isDirectory) ...{
-        '下载': Icons.download_outlined,
-        '创建分享': Icons.link
-      },
-      '重命名': Icons.edit_outlined,
-      '移动': Icons.drive_file_move_outline,
-      '复制': Icons.copy,
-      '删除': Icons.delete_outline
-    };
+    final options = team
+        ? {
+            '详情': Icons.info_outline,
+            if (!f.isDirectory) '下载': Icons.download_outlined
+          }
+        : {
+            '详情': Icons.info_outline,
+            if (!f.isDirectory) ...{
+              '下载': Icons.download_outlined,
+              '创建分享': Icons.link
+            },
+            '重命名': Icons.edit_outlined,
+            '移动': Icons.drive_file_move_outline,
+            '复制': Icons.copy,
+            '删除': Icons.delete_outline
+          };
     final size = MediaQuery.sizeOf(context);
     final choices = position == null
         ? showModalBottomSheet<String>(

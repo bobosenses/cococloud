@@ -24,12 +24,14 @@ class FileListPage extends StatefulWidget {
   State<FileListPage> createState() => _Drive();
 }
 
-const sections = ['我的文件', '传输中心', '我的分享', '回收站'];
+const sections = ['我的文件', '传输中心', '我的分享', '回收站', '企业共享'];
+const teamPage = 4;
 const symbols = [
   Icons.folder_rounded,
   Icons.swap_vert_rounded,
   Icons.link_rounded,
-  Icons.delete_outline_rounded
+  Icons.delete_outline_rounded,
+  Icons.groups_outlined
 ];
 const blue = Color(0xff1677ff);
 String date(DateTime? t) =>
@@ -49,6 +51,7 @@ class _Drive extends State<FileListPage> {
   List<FileItem> files = [];
   List<dynamic> records = [];
   Map<String, dynamic>? quota;
+  bool get team => page == teamPage;
   int page = 0, generation = 0, sort = 0;
   String prefix = '', error = '', activity = '';
   bool loading = false, grid = false, reverse = false, busy = false;
@@ -118,8 +121,14 @@ class _Drive extends State<FileListPage> {
       if (page == 0) {
         final list = await api.listFiles(prefix: prefix);
         if (stamp == generation) files = list;
-      }
-      if (page >= 2) {
+      } else if (team) {
+        final list = await api.listFiles(team: true);
+        if (stamp != generation) return;
+        files = list
+            .where((e) =>
+                RegExp(r'^users/[^/]+/.+').hasMatch(e.key) && !e.isDirectory)
+            .toList();
+      } else if (page >= 2) {
         final data = await api.drive(page == 2 ? 'shares' : 'trash');
         if (stamp == generation) records = data['items'] as List;
       }
@@ -154,14 +163,39 @@ class _Drive extends State<FileListPage> {
   void back() {
     if (selected.isNotEmpty) {
       change(selected.clear);
+    } else if (team && prefix.isNotEmpty) {
+      final parent = parentOf(prefix);
+      go(teamPage, parent.split('/').length <= 3 ? '' : parent);
     } else if (page != 0 || prefix.isNotEmpty) {
       go(0, parentOf(prefix));
     }
   }
 
+  // Group only public keys. Two owners can have identically named folders.
+  Iterable<FileItem> sharedChildren() {
+    final children = <String, FileItem>{};
+    for (final item in files) {
+      final parts = item.key.split('/');
+      final base = prefix.isEmpty ? 'users/${parts[1]}/' : prefix;
+      if (!item.key.startsWith(base)) continue;
+      final tail = item.key.substring(base.length);
+      final slash = tail.indexOf('/');
+      if (slash < 0) {
+        children[item.key] = item;
+      } else {
+        final folder = tail.substring(0, slash);
+        final key = '$base$folder/';
+        children.putIfAbsent(
+            key, () => FileItem(key: key, name: folder, isDirectory: true));
+      }
+    }
+    return children.values;
+  }
+
   List<FileItem> get visible {
     final q = search.text.trim().toLowerCase();
-    final list = files.where((e) => e.name.toLowerCase().contains(q)).toList();
+    final source = team && q.isEmpty ? sharedChildren() : files;
+    final list = source.where((e) => e.name.toLowerCase().contains(q)).toList();
     list.sort((a, b) {
       if (a.isDirectory != b.isDirectory) return a.isDirectory ? -1 : 1;
       final cmp = switch (sort) {
@@ -214,7 +248,7 @@ class _Drive extends State<FileListPage> {
               child: ListView(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   children: [
-                for (int i = 0; i < 4; i++)
+                for (final i in const [0, teamPage, 1, 2, 3])
                   Padding(
                       padding: const EdgeInsets.only(bottom: 5),
                       child: Material(
@@ -286,7 +320,14 @@ class _Drive extends State<FileListPage> {
         button('刷新', Icons.refresh, load)
       ]);
   Widget controls(List<FileItem> list) {
-    final paths = prefix.split('/').where((s) => s.isNotEmpty).toList();
+    final paths = prefix
+        .split('/')
+        .where((s) => s.isNotEmpty)
+        .skip(team ? 2 : 0)
+        .toList();
+    final base = team && prefix.isNotEmpty
+        ? "${prefix.split('/').take(2).join('/')}/"
+        : '';
     return Column(children: [
       Row(children: [
         Expanded(
@@ -344,19 +385,20 @@ class _Drive extends State<FileListPage> {
                     scrollDirection: Axis.horizontal,
                     child: Row(children: [
                       TextButton(
-                          onPressed: () => go(0), child: const Text('全部文件')),
+                          onPressed: () => go(page),
+                          child: Text(team ? '共享根目录' : '全部文件')),
                       for (int i = 0; i < paths.length; i++) ...[
                         const Icon(Icons.chevron_right, size: 16),
                         TextButton(
-                            onPressed: () =>
-                                go(0, '${paths.take(i + 1).join('/')}/'),
+                            onPressed: () => go(
+                                page, '$base${paths.take(i + 1).join('/')}/'),
                             child: Text(paths[i]))
                       ]
                     ]))),
             Text('${list.length} 项',
                 style: Theme.of(context).textTheme.bodySmall)
           ])),
-      if (list.isNotEmpty)
+      if (!team && list.isNotEmpty)
         Row(children: [
           Checkbox(
               tristate: true,
@@ -419,13 +461,16 @@ class _Drive extends State<FileListPage> {
 
   Widget tile(FileItem f) {
     final active = selected.contains(f.key);
-    final check = Checkbox(value: active, onChanged: (_) => toggle(f));
+    final check = team
+        ? const SizedBox(width: 8)
+        : Checkbox(value: active, onChanged: (_) => toggle(f));
     final more = button('更多操作', Icons.more_horiz, busy ? null : () => menu(f));
     final name = Text(f.name,
         overflow: TextOverflow.ellipsis,
         maxLines: 1,
         style: const TextStyle(fontWeight: FontWeight.w500));
-    final size = f.isDirectory ? '文件夹' : formatFileSize(f.size);
+    final info = f.isDirectory ? '文件夹' : formatFileSize(f.size);
+    final size = team ? "${f.key.split('/')[1]} · $info" : info;
     final time = date(f.lastModified);
     return Material(
         color: active
@@ -437,12 +482,12 @@ class _Drive extends State<FileListPage> {
         child: InkWell(
             borderRadius: BorderRadius.circular(12),
             onSecondaryTapDown: busy ? null : (d) => menu(f, d.globalPosition),
-            onLongPress: () => toggle(f),
+            onLongPress: team ? null : () => toggle(f),
             onTap: () {
               if (selected.isNotEmpty) {
                 toggle(f);
               } else if (f.isDirectory) {
-                go(0, f.key);
+                go(page, f.key);
               } else if (!busy) {
                 preview(f);
               }
@@ -455,7 +500,10 @@ class _Drive extends State<FileListPage> {
                     Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                         child: name),
-                    Text(size, style: Theme.of(context).textTheme.bodySmall)
+                    Text(size,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall)
                   ])
                 : SizedBox(
                     height: 66,
@@ -476,7 +524,10 @@ class _Drive extends State<FileListPage> {
                                   style: Theme.of(context).textTheme.bodySmall)
                           ])),
                       if (wide) ...[
-                        SizedBox(width: 100, child: Text(size)),
+                        SizedBox(
+                            width: 100,
+                            child: Text(size,
+                                maxLines: 2, overflow: TextOverflow.ellipsis)),
                         SizedBox(
                             width: 134,
                             child: Text(time,
@@ -519,7 +570,7 @@ class _Drive extends State<FileListPage> {
                     title: Text(h))
             ]);
     }
-    if (page >= 2) {
+    if (page >= 2 && !team) {
       return records.isEmpty
           ? empty('${sections[page]}为空', symbols[page])
           : ListView.builder(
@@ -527,6 +578,9 @@ class _Drive extends State<FileListPage> {
               itemBuilder: (_, i) => record(records[i]));
     }
     if (list.isEmpty) {
+      if (team && search.text.isEmpty) {
+        return empty('暂无企业公开文件', Icons.groups_outlined);
+      }
       return search.text.isNotEmpty
           ? empty('没有匹配的文件', Icons.search_off)
           : empty(
@@ -599,7 +653,24 @@ class _Drive extends State<FileListPage> {
                                   LinearProgressIndicator(value: progress),
                                   const SizedBox(height: 8)
                                 ],
-                                if (page == 0) controls(list),
+                                if (!wide && (page == 0 || team)) ...[
+                                  SizedBox(
+                                      width: double.infinity,
+                                      child: SegmentedButton<int>(
+                                          showSelectedIcon: false,
+                                          segments: const [
+                                            ButtonSegment(
+                                                value: 0, label: Text('我的文件')),
+                                            ButtonSegment(
+                                                value: teamPage,
+                                                label: Text('企业共享'))
+                                          ],
+                                          selected: {page},
+                                          onSelectionChanged: (values) =>
+                                              go(values.first))),
+                                  const SizedBox(height: 8)
+                                ],
+                                if (page == 0 || team) controls(list),
                                 Expanded(child: content(list))
                               ])))
                     ]))))));
